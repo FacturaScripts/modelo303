@@ -148,6 +148,7 @@
     "model390-total-intra-services-deductible": "Total adquisiciones intracomunitarias de servicios",
     "model390-total-vat": "Total bases y cuotas de IVA",
     "no-activity": "Sin actividad",
+    "not-subject-location-rules": "Operaciones no sujetas por reglas de localización",
     "previous-receipt-number": "Nº justificante anterior",
     "previous-tax-settlement-not-found": "No se ha encontrado una liquidación anterior de la que obtener el importe pendiente de compensar.",
     "quota": "Cuota",
