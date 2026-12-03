@@ -30,7 +30,7 @@ La pestaña **Resumen** reproduce las casillas del modelo 303, con el número de
 
 ![Pestaña Resumen con los bloques IVA devengado, IVA deducible y Resultado del régimen general marcados](../Assets/autoliquidacion-trimestral-modelo-303/03-resumen.png)
 
-Debajo del resultado hay un cuadro informativo, **Operaciones sin repercusión de IVA (informativas)**, con las entregas intracomunitarias (casilla 59), las exportaciones (casilla 60) y las ventas con inversión del sujeto pasivo (casilla 122).
+Debajo del resultado hay un cuadro informativo, **Operaciones sin repercusión de IVA (informativas)**, con las entregas intracomunitarias (casilla 59), las exportaciones (casilla 60), las operaciones no sujetas por reglas de localización (casilla 120) y las ventas con inversión del sujeto pasivo (casilla 122).
 
 ### Resultado de la autoliquidación
 
