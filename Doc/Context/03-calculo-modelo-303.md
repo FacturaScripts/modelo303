@@ -16,6 +16,7 @@ Reparte los importes de las partidas de IVA a las casillas oficiales y calcula l
 | Compra intracomunitaria | 10/11 y 36/37 |
 | Importación | 32/33, solo si el IVA es mayor de 0 (el DUA); decide el tipo, no la cuenta IVASIM (`a7c059e`) |
 | Venta exenta | Base informativa: intracomunitaria 59, exportación 60, inversión 122, cargadas desde las facturas |
+| Venta no sujeta por reglas de localización | Casilla 120: líneas al 0 % con excepción `ES_68_70` de facturas sin operación especial (p. ej. servicios a empresarios de fuera de la UE, art. 69.Uno.1.º); se descuentan de la 150 |
 | Tipo 0 % en IVAREP | Base 150 sin cuota |
 | Compra al 0 % | No va a la 28 |
 | Recargo de equivalencia | 0,5 % a 168-170; 1,4 %, 1,75 % y 5,2 % a sus filas |
@@ -29,7 +30,8 @@ Un importe sin casilla genera un aviso (`registrarNoMapeado()`), no se pierde en
 - El reparto solo por cuenta y tipo mandaba las compras con inversión del sujeto pasivo a las casillas de ventas (`365b1e1`).
 - Las pestañas usaban consultas distintas y no cuadraban (`fa34240`); el resumen usaba la lista paginada y se corrigió en `f3fb68e`.
 - La casilla 27 no sumaba varias cuotas y el recargo del 0,5 % no tenía casilla (`f3fb68e`).
+- La casilla 120 iba siempre vacía en el fichero y las ventas no sujetas por reglas de localización a clientes de fuera de la UE acababan en la 150 (base al 0 %). Ahora `loadNoSujetasLocalizacion()` las carga por líneas (una factura puede mezclar líneas no sujetas y con IVA), con los descuentos globales de la factura. Las de servicios intracomunitarios llevan la misma excepción, pero siguen en la 59, como pide el diseño de la AEAT («no tener en cuenta las prestaciones de servicios incluidas en la casilla 59»). Como la partida al 0 % no distingue la excepción de cada línea, su base se resta de la 150 después de `loadFromResumen()`, solo si la factura tiene asiento y su serie lleva IVA, y sin dejar la 150 en negativo.
 
 ## Al cambiarlo
 
-Prueba con `Modelo303SquaresTest`, `Modelo303CarryoverTest` y `ComprobarFechaDevengoTest` (la fecha de devengo la fija la fecha del asiento).
+Prueba con `Modelo303SquaresTest`, `Modelo303NoSujetasTest` (casilla 120, con base de datos), `Modelo303CarryoverTest` y `ComprobarFechaDevengoTest` (la fecha de devengo la fija la fecha del asiento).

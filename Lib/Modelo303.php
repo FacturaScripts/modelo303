@@ -21,6 +21,7 @@ namespace FacturaScripts\Plugins\Modelo303\Lib;
 
 use FacturaScripts\Core\Base\DataBase;
 use FacturaScripts\Core\Lib\SubAccountTools;
+use FacturaScripts\Core\Lib\TaxExceptions;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Lib\InvoiceOperation;
@@ -287,7 +288,7 @@ class Modelo303
         // casillas del régimen general (devengado, deducible y resultado 46)
         $modelo->loadFromResumen($resumen ?? static::taxSummary($reg));
 
-        // bases exentas/informativas de ventas (casillas 59, 60 y 122)
+        // bases exentas/informativas de ventas (casillas 59, 60, 120 y 122)
         $modelo->loadFromSalesInvoices(
             (int)$reg->idempresa,
             (string)$reg->codejercicio,
@@ -388,7 +389,8 @@ class Modelo303
 
     /**
      * Loads the exempt/informative tax bases of sales invoices (without VAT entries)
-     * into their squares: intracommunity (59), exports (60) and reverse charge (122).
+     * into their squares: intracommunity (59), exports (60), not subject by location rules (120)
+     * and reverse charge (122).
      *
      * @param int $idempresa
      * @param string $codejercicio
@@ -413,6 +415,8 @@ class Modelo303
         foreach (FacturaCliente::all($where, [], 0, 0) as $invoice) {
             $this->addBaseExentaVenta((string)$invoice->operacion, (float)$invoice->neto);
         }
+
+        $this->loadNoSujetasLocalizacion($idempresa, $codejercicio, $dateStart, $dateEnd);
     }
 
     /**
@@ -770,6 +774,67 @@ class Modelo303
 
         // Resultado régimen general
         $this->square['46'] = $this->square['27'] - $this->square['45'];
+    }
+
+    /**
+     * Carga en la casilla 120 la base de las ventas no sujetas por reglas de localización (arts. 68-70
+     * LIVA): las líneas al 0 % con la excepción ES_68_70 de las facturas de venta sin operación
+     * especial, por ejemplo las prestaciones de servicios a empresarios de fuera de la UE (art.
+     * 69.Uno.1.º). Las prestaciones de servicios intracomunitarias llevan la misma excepción, pero
+     * van a la casilla 59, como pide el diseño de la AEAT.
+     *
+     * La partida de IVA al 0 % de esas líneas ya ha sumado su base a la casilla 150 en
+     * loadFromResumen(), así que se descuenta de ella: si no, la base se declararía dos veces. Solo se
+     * descuenta si la factura tiene asiento y su serie lleva IVA, que son las únicas que llegan al
+     * resumen, y nunca deja la 150 por debajo de 0.
+     *
+     * @param int $idempresa
+     * @param string $codejercicio
+     * @param string $dateStart
+     * @param string $dateEnd
+     * @return void
+     */
+    private function loadNoSujetasLocalizacion(int $idempresa, string $codejercicio, string $dateStart, string $dateEnd): void
+    {
+        $dataBase = new DataBase();
+        $sql = 'SELECT f.idfactura, f.operacion, f.dtopor1, f.dtopor2,'
+            . ' CASE WHEN f.idasiento IS NOT NULL AND COALESCE(s.siniva, false) = false THEN 1 ELSE 0 END AS enresumen,'
+            . ' SUM(l.pvptotal) AS base'
+            . ' FROM lineasfacturascli l'
+            . ' INNER JOIN facturascli f ON f.idfactura = l.idfactura'
+            . ' LEFT JOIN series s ON s.codserie = f.codserie'
+            . ' WHERE f.idempresa = ' . $dataBase->var2str($idempresa)
+            . ' AND f.codejercicio = ' . $dataBase->var2str($codejercicio)
+            . ' AND f.fecha >= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateStart)))
+            . ' AND f.fecha <= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateEnd)))
+            . ' AND l.excepcioniva = ' . $dataBase->var2str(TaxExceptions::ES_TAX_EXCEPTION_68_70)
+            . ' AND COALESCE(l.iva, 0) = 0'
+            . ' GROUP BY f.idfactura, f.operacion, f.dtopor1, f.dtopor2, f.idasiento, s.siniva';
+
+        // operaciones que ya tienen su propia casilla informativa (59, 60 y 122)
+        $operacionesConCasilla = [
+            InvoiceOperation::INTRA_COMMUNITY,
+            InvoiceOperation::INTRA_COMMUNITY_SERVICES,
+            InvoiceOperation::EXPORT,
+            InvoiceOperation::REVERSE_CHARGE,
+        ];
+
+        foreach ($dataBase->select($sql) as $row) {
+            if (in_array((string)$row['operacion'], $operacionesConCasilla, true)) {
+                continue;
+            }
+
+            // la base de la partida de IVA lleva aplicados los descuentos globales de la factura
+            $base = round(
+                (float)$row['base'] * (1 - (float)$row['dtopor1'] / 100) * (1 - (float)$row['dtopor2'] / 100),
+                2
+            );
+
+            $this->square['120'] += $base;
+            if ((int)$row['enresumen'] === 1) {
+                $this->square['150'] = max(0.0, round($this->square['150'] - $base, 2));
+            }
+        }
     }
 
     /**

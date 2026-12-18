@@ -63,7 +63,9 @@ Los botones **Cerrar** y **Aceptar** de la ventana no guardan los datos. Para gu
 En el resumen puedes ver la fila del recargo del 0,5 % (1), la **Cuota total devengada** (2) y la base y la cuota de las compras nacionales (3).
 
 - Las ventas de **exportación** no suman en la casilla 150: su base va a la casilla 60.
-- Las **entregas intracomunitarias** de las facturas de venta suman su base en la casilla 59, y las ventas con **inversión del sujeto pasivo**, en la 122. Las tres casillas (59, 60 y 122) son informativas y salen en el apartado **Operaciones sin repercusión de IVA (informativas)**.
+- Las **entregas intracomunitarias** de las facturas de venta suman su base en la casilla 59, y las ventas con **inversión del sujeto pasivo**, en la 122.
+- Las ventas **no sujetas por reglas de localización**, como las prestaciones de servicios a empresas de fuera de la Unión Europea (art. 69.Uno.1.º de la Ley del IVA), suman su base en la casilla 120 y no en la 150. Son las líneas al 0 % con la excepción de IVA **No sujeta – Arts. 68–70 LIVA** de las facturas de venta sin tipo de operación especial. Los servicios intracomunitarios llevan la misma excepción, pero siguen en la casilla 59.
+- Las cuatro casillas (59, 60, 120 y 122) son informativas y salen en el apartado **Operaciones sin repercusión de IVA (informativas)**.
 - Los recargos del 0,26 % y del 1 % de 2024 ya no tienen casilla en el modelo. Si hay un importe con uno de esos tipos, el programa avisa con **Hay un importe que no se refleja en ninguna casilla del modelo 303: ...** en lugar de mezclarlo con otra fila.
 - La casilla 27 (**Cuota total devengada**) suma las cuotas de todas las filas de IVA devengado y de recargo, incluidas las de los tipos del 2 %, el 5 % y el 7,5 % y las de los recargos del 1,75 % y del 0,5 %.
 
