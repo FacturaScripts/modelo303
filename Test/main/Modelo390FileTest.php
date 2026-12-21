@@ -115,7 +115,7 @@ final class Modelo390FileTest extends TestCase
     {
         $squares = ['05' => 1000.0, '06' => 210.0, '33' => 1000.0, '34' => 210.0, '47' => 210.0,
             '605' => 2000.0, '606' => 420.0, '64' => 420.0, '65' => -210.0, '85' => 50.0,
-            '86' => -260.0, '108' => 1000.0, '230' => 75.5];
+            '86' => -260.0, '108' => 1000.0, '230' => 75.5, '110' => 1000.0];
 
         // [posición de la 86, posición de la 108] en la página 06000
         $positions = [2025 => [81, 650], 2026 => [98, 684]];
@@ -140,6 +140,7 @@ final class Modelo390FileTest extends TestCase
             $page = $this->page($content, '06000');
             $this->assertSame('00000000000005000', $this->field($page, 64, 17));
             $this->assertSame('N0000000000026000', $this->field($page, $pos86, 17));
+            $this->assertSame('00000000000100000', $this->field($page, $pos108 - 204, 17));
             $this->assertSame('00000000000100000', $this->field($page, $pos108, 17));
 
             $this->assertSame('00000000000007550', $this->field($this->page($content, '07000'), 13, 17));

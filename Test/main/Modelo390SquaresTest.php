@@ -71,6 +71,29 @@ final class Modelo390SquaresTest extends TestCase
     }
 
     /**
+     * La casilla 110 (operaciones no sujetas por reglas de localización) suma en el volumen de
+     * operaciones (108), no en el total devengado (33), y se muestra en la sección de volumen.
+     */
+    public function testCasilla110Volumen(): void
+    {
+        $modelo = new Modelo390(2026);
+        $modelo->loadFromResumen([$this->row('IVAREP', 0, 80.0, 0.0, '', 'venta')]);
+        // la carga de la 110 desde las facturas descuenta su base de la 700 y la 99
+        $modelo->setCasilla('110', 80.0);
+        $modelo->setCasilla('700', 0.0);
+        $modelo->setCasilla('99', 0.0);
+        $modelo->computeTotals();
+
+        $this->assertEqualsWithDelta(80.0, $modelo->casilla('110'), 0.001);
+        $this->assertEqualsWithDelta(0.0, $modelo->casilla('33'), 0.001);
+        $this->assertEqualsWithDelta(80.0, $modelo->casilla('108'), 0.001);
+
+        $sections = $modelo->getSections();
+        $boxes = array_column($sections['model390-section-volume'], 'cuota');
+        $this->assertContains('110', $boxes);
+    }
+
+    /**
      * Si las regularizaciones periódicas no cubren los 12 meses, se avisa.
      */
     public function testFaltanRegularizacionesPeriodicas(): void
