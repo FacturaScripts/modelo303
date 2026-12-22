@@ -19,10 +19,13 @@
 
 namespace FacturaScripts\Plugins\Modelo303\Lib;
 
+use FacturaScripts\Core\Base\DataBase;
+use FacturaScripts\Core\Lib\TaxExceptions;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Lib\InvoiceOperation;
 use FacturaScripts\Dinamic\Lib\Modelo303;
+use FacturaScripts\Dinamic\Model\Asiento;
 use FacturaScripts\Dinamic\Model\FacturaCliente;
 use FacturaScripts\Dinamic\Model\Join\PartidaImpuestoResumen;
 use FacturaScripts\Dinamic\Model\RegularizacionImpuesto;
@@ -183,6 +186,7 @@ class Modelo390
             ['model390-box-103', null, null, '103', false],
             ['model390-box-104', null, null, '104', false],
             ['model390-box-105', null, null, '105', false],
+            ['not-subject-location-rules', null, null, '110', false],
             ['model390-box-125', null, null, '125', false],
             ['model390-box-106', null, null, '106', false],
             ['model390-box-107', null, null, '107', false],
@@ -496,8 +500,9 @@ class Modelo390
 
     /**
      * Carga en el volumen de operaciones las bases de las ventas sin IVA español: entregas
-     * intracomunitarias de bienes y servicios (103), exportaciones (104) y ventas con inversión del
-     * sujeto pasivo (125). Son las mismas facturas que las casillas 59, 60 y 122 del 303.
+     * intracomunitarias de bienes y servicios (103), exportaciones (104), ventas con inversión del
+     * sujeto pasivo (125) y operaciones no sujetas por reglas de localización (110). Son las mismas
+     * facturas que las casillas 59, 60, 122 y 120 del 303.
      *
      * @param int $idempresa
      * @param string $codejercicio
@@ -522,6 +527,93 @@ class Modelo390
         ];
         foreach (FacturaCliente::all($where, [], 0, 0) as $invoice) {
             $this->add($boxes[$invoice->operacion], (float)$invoice->neto);
+        }
+
+        $this->loadNoSujetasLocalizacion($idempresa, $codejercicio, $dateStart, $dateEnd);
+    }
+
+    /**
+     * Carga en la casilla 110 la base de las ventas no sujetas por reglas de localización (arts.
+     * 68-70 LIVA): las líneas al 0 % con la excepción ES_68_70 de las facturas de venta sin
+     * operación especial, igual que la casilla 120 del 303. Las operaciones con casilla propia
+     * (103, 104 y 125) se excluyen.
+     *
+     * Si la factura tiene una partida de IVA al 0 % en el resumen, se revierte con addMovimiento()
+     * y la cuenta especial real: normalmente sale de las casillas 700 y 99, pero una cuenta IVAREX
+     * sale de la 105. Así no se declara la misma base dos veces. Con asiento se usan su ejercicio y
+     * sus fechas, como en taxWhere(); sin asiento se usan los de la factura. La 108 incluye la 110,
+     * por lo que reclasificar la base no cambia el volumen de operaciones.
+     *
+     * @param int $idempresa
+     * @param string $codejercicio
+     * @param string $dateStart
+     * @param string $dateEnd
+     * @return void
+     */
+    private function loadNoSujetasLocalizacion(int $idempresa, string $codejercicio, string $dateStart, string $dateEnd): void
+    {
+        $dataBase = new DataBase();
+        $excludedOperations = implode(',', [
+            $dataBase->var2str(Asiento::OPERATION_OPENING),
+            $dataBase->var2str(Asiento::OPERATION_CLOSING),
+        ]);
+        $sql = 'SELECT f.idfactura, f.operacion, f.dtopor1, f.dtopor2,'
+            . ' COALESCE(sc.codcuentaesp, c.codcuentaesp) AS codcuentaesp,'
+            . ' CASE WHEN a.idasiento IS NOT NULL AND p.idpartida IS NOT NULL'
+            . ' AND COALESCE(s.siniva, false) = false'
+            . " AND COALESCE(a.operacion, '') NOT IN (" . $excludedOperations . ')'
+            . ' AND NOT EXISTS (SELECT 1 FROM regularizacionimpuestos ri WHERE ri.idasiento = a.idasiento)'
+            . ' THEN 1 ELSE 0 END AS enresumen,'
+            . ' SUM(l.pvptotal) AS base'
+            . ' FROM lineasfacturascli l'
+            . ' INNER JOIN facturascli f ON f.idfactura = l.idfactura'
+            . ' LEFT JOIN asientos a ON a.idasiento = f.idasiento'
+            . ' LEFT JOIN series s ON s.codserie = f.codserie'
+            . ' LEFT JOIN partidas p ON p.idpartida = ('
+            . ' SELECT MIN(p2.idpartida) FROM partidas p2 WHERE p2.idasiento = f.idasiento'
+            . ' AND p2.iva IS NOT NULL AND COALESCE(p2.iva, 0) = 0 AND COALESCE(p2.recargo, 0) = 0)'
+            . ' LEFT JOIN subcuentas sc ON sc.idsubcuenta = p.idsubcuenta'
+            . ' LEFT JOIN cuentas c ON c.idcuenta = sc.idcuenta'
+            . ' WHERE f.idempresa = ' . $dataBase->var2str($idempresa)
+            . ' AND COALESCE(a.codejercicio, f.codejercicio) = ' . $dataBase->var2str($codejercicio)
+            . ' AND COALESCE(a.fecha, f.fecha) >= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateStart)))
+            . ' AND COALESCE(a.fecha, f.fecha) <= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateEnd)))
+            . ' AND l.excepcioniva = ' . $dataBase->var2str(TaxExceptions::ES_TAX_EXCEPTION_68_70)
+            . ' AND COALESCE(l.iva, 0) = 0'
+            . ' GROUP BY f.idfactura, f.operacion, f.dtopor1, f.dtopor2, f.idasiento, s.siniva,'
+            . ' a.idasiento, a.operacion, p.idpartida, COALESCE(sc.codcuentaesp, c.codcuentaesp)';
+
+        // operaciones que ya tienen su propia casilla informativa (103, 104 y 125)
+        $operacionesConCasilla = [
+            InvoiceOperation::INTRA_COMMUNITY,
+            InvoiceOperation::INTRA_COMMUNITY_SERVICES,
+            InvoiceOperation::EXPORT,
+            InvoiceOperation::REVERSE_CHARGE,
+        ];
+
+        foreach ($dataBase->select($sql) as $row) {
+            if (in_array((string)$row['operacion'], $operacionesConCasilla, true)) {
+                continue;
+            }
+
+            // la base de la partida de IVA lleva aplicados los descuentos globales de la factura
+            $base = round(
+                (float)$row['base'] * (1 - (float)$row['dtopor1'] / 100) * (1 - (float)$row['dtopor2'] / 100),
+                2
+            );
+
+            $this->add('110', $base);
+            if ((int)$row['enresumen'] === 1) {
+                $this->addMovimiento(
+                    (string)$row['codcuentaesp'],
+                    (string)$row['operacion'],
+                    'venta',
+                    0.0,
+                    0.0,
+                    -$base,
+                    0.0
+                );
+            }
         }
     }
 

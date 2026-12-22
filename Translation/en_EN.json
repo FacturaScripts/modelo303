@@ -148,7 +148,7 @@
     "model390-total-intra-services-deductible": "Total intra-Community acquisitions of services",
     "model390-total-vat": "Total VAT taxable bases and amounts",
     "no-activity": "No activity",
-    "not-subject-location-rules": "Operaciones no sujetas por reglas de localización",
+    "not-subject-location-rules": "Non-taxable operations as per location rules",
     "previous-receipt-number": "Previous receipt number",
     "previous-tax-settlement-not-found": "No previous settlement has been found from which to obtain the outstanding amount to be offset.",
     "quota": "Quota.",
