@@ -23,10 +23,13 @@ use FacturaScripts\Core\Lib\Calculator;
 use FacturaScripts\Core\Lib\TaxExceptions;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Dinamic\Lib\InvoiceOperation;
+use FacturaScripts\Dinamic\Model\AttachedFileRelation;
+use FacturaScripts\Dinamic\Model\Cuenta;
 use FacturaScripts\Dinamic\Model\Ejercicio;
 use FacturaScripts\Dinamic\Model\FacturaCliente;
 use FacturaScripts\Dinamic\Model\Impuesto;
 use FacturaScripts\Dinamic\Model\RegularizacionImpuesto;
+use FacturaScripts\Dinamic\Model\Subcuenta;
 use FacturaScripts\Plugins\Modelo303\Lib\Modelo390;
 use FacturaScripts\Plugins\Modelo303\Lib\Modelo390Api;
 use FacturaScripts\Test\Traits\RandomDataTrait;
@@ -154,6 +157,93 @@ final class Modelo390NoSujetasTest extends Modelo303TestCase
     }
 
     /**
+     * Si la cuenta del impuesto es IVAREX, la base sale de la 105 y no se duplica en el volumen.
+     */
+    public function testVentaNoSujetaConCuentaIvarexSaleDeCasilla105(): void
+    {
+        $reg = $this->getRegularizacion();
+        $before = Modelo390::fromRegularizacion($reg);
+
+        $account = new Cuenta();
+        $account->codcuenta = '9' . random_int(10000, 99999);
+        $account->codejercicio = $reg->codejercicio;
+        $account->codcuentaesp = 'IVAREX';
+        $account->descripcion = 'IVA repercutido exento test';
+        $this->assertTrue($account->save());
+
+        $subaccount = new Subcuenta();
+        $subaccount->codcuenta = $account->codcuenta;
+        $subaccount->codejercicio = $reg->codejercicio;
+        $subaccount->codsubcuenta = $account->codcuenta . '.390';
+        $subaccount->codcuentaesp = 'IVAREX';
+        $subaccount->descripcion = 'IVA repercutido exento test';
+        $this->assertTrue($subaccount->save());
+
+        $tax = new Impuesto();
+        $tax->codimpuesto = 'NS390' . random_int(10, 99);
+        $tax->descripcion = 'No sujeta IVAREX test';
+        $tax->iva = 0.0;
+        $tax->recargo = 0.0;
+        $tax->codsubcuentarep = $subaccount->codsubcuenta;
+        $this->assertTrue($tax->save());
+
+        $this->addCleanup(static function () use ($tax, $subaccount, $account) {
+            if ($tax->exists()) {
+                $tax->delete();
+            }
+            if ($subaccount->exists()) {
+                $subaccount->delete();
+            }
+            if ($account->exists()) {
+                $account->delete();
+            }
+        });
+
+        $this->createInvoice('', 0.0, [
+            [900.0, $tax->codimpuesto, TaxExceptions::ES_TAX_EXCEPTION_68_70],
+        ]);
+
+        $after = Modelo390::fromRegularizacion($reg);
+        $this->assertEqualsWithDelta($before->casilla('110') + 900.0, $after->casilla('110'), 0.001);
+        $this->assertEqualsWithDelta($before->casilla('105'), $after->casilla('105'), 0.001);
+        $this->assertEqualsWithDelta($before->casilla('700'), $after->casilla('700'), 0.001);
+        $this->assertEqualsWithDelta($before->casilla('99'), $after->casilla('99'), 0.001);
+        $this->assertEqualsWithDelta($before->casilla('33'), $after->casilla('33'), 0.001);
+        $this->assertEqualsWithDelta($before->casilla('108') + 900.0, $after->casilla('108'), 0.001);
+    }
+
+    /**
+     * Con asiento, el periodo de la 110 es el del asiento, como en el resumen de IVA.
+     */
+    public function testVentaNoSujetaUsaLaFechaDelAsiento(): void
+    {
+        $reg = $this->getRegularizacion();
+        $nextReg = clone $reg;
+        $nextYear = (int)date('Y') + 1;
+        $nextReg->fechainicio = '01-01-' . $nextYear;
+        $nextReg->fechafin = '31-12-' . $nextYear;
+        $before = Modelo390::fromRegularizacion($reg);
+        $nextBefore = Modelo390::fromRegularizacion($nextReg);
+
+        $invoice = $this->createInvoice('', 0.0, [
+            [250.0, 'IVA0', TaxExceptions::ES_TAX_EXCEPTION_68_70],
+        ]);
+        $invoice->fechadevengo = '01-01-' . $nextYear;
+        $this->assertTrue($invoice->save());
+        $this->assertSame('01-01-' . $nextYear, $invoice->getAccountingEntry()->fecha);
+
+        $after = Modelo390::fromRegularizacion($reg);
+        $this->assertEqualsWithDelta($before->casilla('110'), $after->casilla('110'), 0.001);
+        $this->assertEqualsWithDelta($before->casilla('108'), $after->casilla('108'), 0.001);
+
+        $nextAfter = Modelo390::fromRegularizacion($nextReg);
+        $this->assertEqualsWithDelta($nextBefore->casilla('110') + 250.0, $nextAfter->casilla('110'), 0.001);
+        $this->assertEqualsWithDelta($nextBefore->casilla('700'), $nextAfter->casilla('700'), 0.001);
+        $this->assertEqualsWithDelta($nextBefore->casilla('99'), $nextAfter->casilla('99'), 0.001);
+        $this->assertEqualsWithDelta($nextBefore->casilla('108') + 250.0, $nextAfter->casilla('108'), 0.001);
+    }
+
+    /**
      * Crea una factura de venta de hoy con las líneas indicadas, la calcula y la contabiliza si
      * procede, y programa su borrado (y el de su cliente) al acabar el test.
      *
@@ -165,6 +255,7 @@ final class Modelo390NoSujetasTest extends Modelo303TestCase
      */
     private function createInvoice(string $operacion, float $dtopor1, array $lines, bool $contabilizar = true): FacturaCliente
     {
+        new AttachedFileRelation();
         $subject = $this->getRandomCustomer('Modelo390NoSujetasTest');
         $this->assertTrue($subject->save());
 

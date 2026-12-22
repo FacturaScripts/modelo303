@@ -25,6 +25,7 @@ use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Lib\InvoiceOperation;
 use FacturaScripts\Dinamic\Lib\Modelo303;
+use FacturaScripts\Dinamic\Model\Asiento;
 use FacturaScripts\Dinamic\Model\FacturaCliente;
 use FacturaScripts\Dinamic\Model\Join\PartidaImpuestoResumen;
 use FacturaScripts\Dinamic\Model\RegularizacionImpuesto;
@@ -537,11 +538,11 @@ class Modelo390
      * operación especial, igual que la casilla 120 del 303. Las operaciones con casilla propia
      * (103, 104 y 125) se excluyen.
      *
-     * La partida de IVA al 0 % de esas líneas ya ha sumado su base a las casillas 700 y 99 en
-     * loadFromResumen(), así que se descuentan de ellas: si no, la base se declararía dos veces.
-     * Solo se descuenta si la factura tiene asiento y su serie lleva IVA, que son las únicas que
-     * llegan al resumen, y nunca deja las casillas por debajo de 0. La 108 incluye la 110, así que
-     * mover la base de la 99 a la 110 no cambia el volumen de operaciones.
+     * Si la factura tiene una partida de IVA al 0 % en el resumen, se revierte con addMovimiento()
+     * y la cuenta especial real: normalmente sale de las casillas 700 y 99, pero una cuenta IVAREX
+     * sale de la 105. Así no se declara la misma base dos veces. Con asiento se usan su ejercicio y
+     * sus fechas, como en taxWhere(); sin asiento se usan los de la factura. La 108 incluye la 110,
+     * por lo que reclasificar la base no cambia el volumen de operaciones.
      *
      * @param int $idempresa
      * @param string $codejercicio
@@ -552,19 +553,35 @@ class Modelo390
     private function loadNoSujetasLocalizacion(int $idempresa, string $codejercicio, string $dateStart, string $dateEnd): void
     {
         $dataBase = new DataBase();
+        $excludedOperations = implode(',', [
+            $dataBase->var2str(Asiento::OPERATION_OPENING),
+            $dataBase->var2str(Asiento::OPERATION_CLOSING),
+        ]);
         $sql = 'SELECT f.idfactura, f.operacion, f.dtopor1, f.dtopor2,'
-            . ' CASE WHEN f.idasiento IS NOT NULL AND COALESCE(s.siniva, false) = false THEN 1 ELSE 0 END AS enresumen,'
+            . ' COALESCE(sc.codcuentaesp, c.codcuentaesp) AS codcuentaesp,'
+            . ' CASE WHEN a.idasiento IS NOT NULL AND p.idpartida IS NOT NULL'
+            . ' AND COALESCE(s.siniva, false) = false'
+            . " AND COALESCE(a.operacion, '') NOT IN (" . $excludedOperations . ')'
+            . ' AND NOT EXISTS (SELECT 1 FROM regularizacionimpuestos ri WHERE ri.idasiento = a.idasiento)'
+            . ' THEN 1 ELSE 0 END AS enresumen,'
             . ' SUM(l.pvptotal) AS base'
             . ' FROM lineasfacturascli l'
             . ' INNER JOIN facturascli f ON f.idfactura = l.idfactura'
+            . ' LEFT JOIN asientos a ON a.idasiento = f.idasiento'
             . ' LEFT JOIN series s ON s.codserie = f.codserie'
+            . ' LEFT JOIN partidas p ON p.idpartida = ('
+            . ' SELECT MIN(p2.idpartida) FROM partidas p2 WHERE p2.idasiento = f.idasiento'
+            . ' AND p2.iva IS NOT NULL AND COALESCE(p2.iva, 0) = 0 AND COALESCE(p2.recargo, 0) = 0)'
+            . ' LEFT JOIN subcuentas sc ON sc.idsubcuenta = p.idsubcuenta'
+            . ' LEFT JOIN cuentas c ON c.idcuenta = sc.idcuenta'
             . ' WHERE f.idempresa = ' . $dataBase->var2str($idempresa)
-            . ' AND f.codejercicio = ' . $dataBase->var2str($codejercicio)
-            . ' AND f.fecha >= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateStart)))
-            . ' AND f.fecha <= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateEnd)))
+            . ' AND COALESCE(a.codejercicio, f.codejercicio) = ' . $dataBase->var2str($codejercicio)
+            . ' AND COALESCE(a.fecha, f.fecha) >= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateStart)))
+            . ' AND COALESCE(a.fecha, f.fecha) <= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateEnd)))
             . ' AND l.excepcioniva = ' . $dataBase->var2str(TaxExceptions::ES_TAX_EXCEPTION_68_70)
             . ' AND COALESCE(l.iva, 0) = 0'
-            . ' GROUP BY f.idfactura, f.operacion, f.dtopor1, f.dtopor2, f.idasiento, s.siniva';
+            . ' GROUP BY f.idfactura, f.operacion, f.dtopor1, f.dtopor2, f.idasiento, s.siniva,'
+            . ' a.idasiento, a.operacion, p.idpartida, COALESCE(sc.codcuentaesp, c.codcuentaesp)';
 
         // operaciones que ya tienen su propia casilla informativa (103, 104 y 125)
         $operacionesConCasilla = [
@@ -587,8 +604,15 @@ class Modelo390
 
             $this->add('110', $base);
             if ((int)$row['enresumen'] === 1) {
-                $this->square['700'] = max(0.0, round(($this->square['700'] ?? 0.0) - $base, 2));
-                $this->square['99'] = max(0.0, round(($this->square['99'] ?? 0.0) - $base, 2));
+                $this->addMovimiento(
+                    (string)$row['codcuentaesp'],
+                    (string)$row['operacion'],
+                    'venta',
+                    0.0,
+                    0.0,
+                    -$base,
+                    0.0
+                );
             }
         }
     }
