@@ -186,7 +186,7 @@ class Modelo390
             ['model390-box-103', null, null, '103', false],
             ['model390-box-104', null, null, '104', false],
             ['model390-box-105', null, null, '105', false],
-            ['model390-box-110', null, null, '110', false],
+            ['not-subject-location-rules', null, null, '110', false],
             ['model390-box-125', null, null, '125', false],
             ['model390-box-106', null, null, '106', false],
             ['model390-box-107', null, null, '107', false],
