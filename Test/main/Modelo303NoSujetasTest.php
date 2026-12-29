@@ -124,16 +124,71 @@ final class Modelo303NoSujetasTest extends Modelo303TestCase
     }
 
     /**
+     * Las bases informativas van al periodo del asiento (fecha de devengo), que es donde están sus
+     * partidas de IVA, y no al de la fecha de la factura.
+     */
+    public function testLasBasesVanAlPeriodoDelDevengo(): void
+    {
+        // otro día del mismo ejercicio
+        $accrual = date('z') === '0' ? date('02-01-Y') : date('01-01-Y');
+        $accrualReg = $this->getRegularizacion($accrual);
+        $todayReg = $this->getRegularizacion(date('d-m-Y'));
+        $accrualBefore = Modelo303::fromRegularizacion($accrualReg);
+        $todayBefore = Modelo303::fromRegularizacion($todayReg);
+
+        $service = $this->createInvoice('', 0.0, [
+            [1000.0, 'IVA0', TaxExceptions::ES_TAX_EXCEPTION_68_70],
+        ], $accrual);
+        $this->assertSame($accrual, Tools::date($service->getAccountingEntry()->fecha));
+        $this->createInvoice(InvoiceOperation::EXPORT, 0.0, [
+            [400.0, 'IVA0', TaxExceptions::ES_TAX_EXCEPTION_21],
+        ], $accrual);
+
+        $accrualAfter = Modelo303::fromRegularizacion($accrualReg);
+        $this->assertEqualsWithDelta($accrualBefore->casilla('120') + 1000.0, $accrualAfter->casilla('120'), 0.001);
+        $this->assertEqualsWithDelta($accrualBefore->casilla('150'), $accrualAfter->casilla('150'), 0.001);
+        $this->assertEqualsWithDelta($accrualBefore->casilla('60') + 400.0, $accrualAfter->casilla('60'), 0.001);
+
+        $todayAfter = Modelo303::fromRegularizacion($todayReg);
+        foreach (['60', '120', '150'] as $box) {
+            $this->assertEqualsWithDelta($todayBefore->casilla($box), $todayAfter->casilla($box), 0.001);
+        }
+    }
+
+    /**
+     * Una factura sin asiento se avisa en el periodo de su fecha de devengo, que es el que cambiará
+     * al contabilizarla.
+     */
+    public function testFacturaSinAsientoSeAvisaEnElPeriodoDelDevengo(): void
+    {
+        $accrual = date('z') === '0' ? date('02-01-Y') : date('01-01-Y');
+        $invoice = $this->createInvoice('', 0.0, [[100.0, 'IVA21', null]], $accrual);
+        $this->assertTrue($invoice->getAccountingEntry()->delete());
+
+        $ids = fn(string $day): array => array_column(
+            Modelo303::invoicesWithoutAccounting($this->getRegularizacion($day))['venta'],
+            'idfactura'
+        );
+        $this->assertContains($invoice->idfactura, $ids($accrual));
+        $this->assertNotContains($invoice->idfactura, $ids(date('d-m-Y')));
+    }
+
+    /**
      * Crea una factura de venta de hoy con las líneas indicadas, la calcula y la contabiliza, y
      * programa su borrado (y el de su cliente) al acabar el test.
      *
      * @param string $operacion tipo de operación de la factura ('' si no tiene).
      * @param float $dtopor1 descuento global de la factura (%).
      * @param array<int, array{0: float, 1: string, 2: ?string}> $lines precio, impuesto y excepción de IVA.
+     * @param ?string $fechadevengo fecha de devengo, si no es la de la factura.
      * @return FacturaCliente
      */
-    private function createInvoice(string $operacion, float $dtopor1, array $lines): FacturaCliente
-    {
+    private function createInvoice(
+        string $operacion,
+        float $dtopor1,
+        array $lines,
+        ?string $fechadevengo = null
+    ): FacturaCliente {
         $subject = $this->getRandomCustomer('Modelo303NoSujetasTest');
         $this->assertTrue($subject->save());
 
@@ -142,6 +197,7 @@ final class Modelo303NoSujetasTest extends Modelo303TestCase
         $invoice->setDate(date('d-m-Y'), $invoice->hora);
         $invoice->operacion = $operacion === '' ? null : $operacion;
         $invoice->dtopor1 = $dtopor1;
+        $invoice->fechadevengo = $fechadevengo ?? $invoice->fechadevengo;
         $this->assertTrue($invoice->save());
 
         $this->addCleanup(static function () use ($invoice, $subject) {
@@ -175,11 +231,12 @@ final class Modelo303NoSujetasTest extends Modelo303TestCase
 
     /**
      * Regularización en memoria (sin guardar) del trimestre actual del ejercicio de la empresa por
-     * defecto.
+     * defecto, o de un solo día si se indica.
      *
+     * @param ?string $day día en formato d-m-Y.
      * @return RegularizacionImpuesto
      */
-    private function getRegularizacion(): RegularizacionImpuesto
+    private function getRegularizacion(?string $day = null): RegularizacionImpuesto
     {
         $exercise = new Ejercicio();
         $exercise->idempresa = (int)Tools::settings('default', 'idempresa');
@@ -193,8 +250,8 @@ final class Modelo303NoSujetasTest extends Modelo303TestCase
         $reg = new RegularizacionImpuesto();
         $reg->idempresa = $exercise->idempresa;
         $reg->codejercicio = $exercise->codejercicio;
-        $reg->fechainicio = date('d-m-Y', $start);
-        $reg->fechafin = date('d-m-Y', $end);
+        $reg->fechainicio = $day ?? date('d-m-Y', $start);
+        $reg->fechafin = $day ?? date('d-m-Y', $end);
         return $reg;
     }
 }

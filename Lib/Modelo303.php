@@ -62,6 +62,15 @@ class Modelo303
     public const MANUAL_SQUARES = ['65', '68', '70', '76', '77', '78', '108', '109', '110', '111', '112'];
 
     /**
+     * Fecha y ejercicio con los que una factura de venta entra en el modelo: los de su asiento, como en
+     * taxWhere(). Sin asiento, la fecha con la que se contabilizaría (la de devengo, si la tiene).
+     */
+    private const SALE_DATE = 'COALESCE((SELECT a.fecha FROM asientos a WHERE a.idasiento = facturascli.idasiento),'
+        . ' facturascli.fechadevengo, facturascli.fecha)';
+    private const SALE_EXERCISE = 'COALESCE((SELECT a.codejercicio FROM asientos a'
+        . ' WHERE a.idasiento = facturascli.idasiento), facturascli.codejercicio)';
+
+    /**
      * Número de casilla más alto que se inicializa en el modelo (de la 00 a la 200).
      *
      * @var int
@@ -355,8 +364,8 @@ class Modelo303
         $where = [
             Where::isNull('idasiento'),
             Where::eq('codejercicio', $reg->codejercicio),
-            Where::gte('fecha', $reg->fechainicio),
-            Where::lte('fecha', $reg->fechafin),
+            Where::gte('COALESCE(fechadevengo, fecha)', $reg->fechainicio),
+            Where::lte('COALESCE(fechadevengo, fecha)', $reg->fechafin),
             Where::notEq('total', 0),
         ];
 
@@ -392,6 +401,9 @@ class Modelo303
      * into their squares: intracommunity (59), exports (60), not subject by location rules (120)
      * and reverse charge (122).
      *
+     * Las facturas se eligen por la fecha y el ejercicio de su asiento, como en taxWhere(): el asiento
+     * lleva la fecha de devengo, que puede caer en otro periodo que la fecha de la factura.
+     *
      * @param int $idempresa
      * @param string $codejercicio
      * @param string $dateStart
@@ -401,9 +413,9 @@ class Modelo303
     {
         $where = [
             Where::eq('idempresa', $idempresa),
-            Where::eq('codejercicio', $codejercicio),
-            Where::gte('fecha', $dateStart),
-            Where::lte('fecha', $dateEnd),
+            Where::eq(self::SALE_EXERCISE, $codejercicio),
+            Where::gte(self::SALE_DATE, $dateStart),
+            Where::lte(self::SALE_DATE, $dateEnd),
             Where::in('operacion', [
                 InvoiceOperation::INTRA_COMMUNITY,
                 InvoiceOperation::INTRA_COMMUNITY_SERVICES,
@@ -797,19 +809,20 @@ class Modelo303
     private function loadNoSujetasLocalizacion(int $idempresa, string $codejercicio, string $dateStart, string $dateEnd): void
     {
         $dataBase = new DataBase();
-        $sql = 'SELECT f.idfactura, f.operacion, f.dtopor1, f.dtopor2,'
-            . ' CASE WHEN f.idasiento IS NOT NULL AND COALESCE(s.siniva, false) = false THEN 1 ELSE 0 END AS enresumen,'
+        $sql = 'SELECT facturascli.idfactura, facturascli.operacion, facturascli.dtopor1, facturascli.dtopor2,'
+            . ' CASE WHEN facturascli.idasiento IS NOT NULL AND COALESCE(s.siniva, false) = false THEN 1 ELSE 0 END AS enresumen,'
             . ' SUM(l.pvptotal) AS base'
             . ' FROM lineasfacturascli l'
-            . ' INNER JOIN facturascli f ON f.idfactura = l.idfactura'
-            . ' LEFT JOIN series s ON s.codserie = f.codserie'
-            . ' WHERE f.idempresa = ' . $dataBase->var2str($idempresa)
-            . ' AND f.codejercicio = ' . $dataBase->var2str($codejercicio)
-            . ' AND f.fecha >= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateStart)))
-            . ' AND f.fecha <= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateEnd)))
+            . ' INNER JOIN facturascli ON facturascli.idfactura = l.idfactura'
+            . ' LEFT JOIN series s ON s.codserie = facturascli.codserie'
+            . ' WHERE facturascli.idempresa = ' . $dataBase->var2str($idempresa)
+            . ' AND ' . self::SALE_EXERCISE . ' = ' . $dataBase->var2str($codejercicio)
+            . ' AND ' . self::SALE_DATE . ' >= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateStart)))
+            . ' AND ' . self::SALE_DATE . ' <= ' . $dataBase->var2str(date('Y-m-d', strtotime($dateEnd)))
             . ' AND l.excepcioniva = ' . $dataBase->var2str(TaxExceptions::ES_TAX_EXCEPTION_68_70)
             . ' AND COALESCE(l.iva, 0) = 0'
-            . ' GROUP BY f.idfactura, f.operacion, f.dtopor1, f.dtopor2, f.idasiento, s.siniva';
+            . ' GROUP BY facturascli.idfactura, facturascli.operacion, facturascli.dtopor1, facturascli.dtopor2,'
+            . ' facturascli.idasiento, s.siniva';
 
         // operaciones que ya tienen su propia casilla informativa (59, 60 y 122)
         $operacionesConCasilla = [
